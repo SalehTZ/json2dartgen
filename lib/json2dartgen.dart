@@ -30,19 +30,23 @@ class JsonToDartGenerator {
     bool useCamelCase = false,
     bool useNullableCopyWith = false,
   }) {
-    if (json == null) {
+    // Class names must be valid Dart identifiers, so a digit-leading name
+  // (e.g. from a JSON key like "123abc") gets a `Class` prefix.
+  final safeClassName =
+      _startsWithDigit(className) ? 'Class$className' : className;
+  if (json == null) {
       throw ArgumentError('JSON data cannot be null');
     }
     if (json is Map<String, dynamic>) {
       return _generateClass(
-        className,
+        safeClassName,
         json,
         useCamelCase: useCamelCase,
         useNullableCopyWith: useNullableCopyWith,
       );
     } else if (json is List) {
       return generate(
-        className,
+        safeClassName,
         json.isNotEmpty ? json.first : {},
         useCamelCase: useCamelCase,
         useNullableCopyWith: useNullableCopyWith,
@@ -73,8 +77,8 @@ class JsonToDartGenerator {
     buffer.writeln('class $className {');
 
     json.forEach((key, value) {
-      final dartName = useCamelCase ? _toCamelCase(key) : key;
-      final type = _inferType(dartName, value);
+      final dartName = _fieldName(key, useCamelCase);
+      final type = _inferType(_baseName(key, useCamelCase), value);
 
       if (dartName != key) {
         buffer.writeln("  @JsonKey(name: '$key')");
@@ -105,10 +109,10 @@ class JsonToDartGenerator {
     // nested
     json.forEach((key, value) {
       if (value is Map<String, dynamic>) {
-        generate(_capitalize(key), value, useCamelCase: useCamelCase);
+        generate(_className(_baseName(key, useCamelCase)), value, useCamelCase: useCamelCase);
       } else if (value is List && value.isNotEmpty && value.first is Map) {
         generate(
-          _capitalize(key),
+          _className(_baseName(key, useCamelCase)),
           value.first as Map<String, dynamic>,
           useCamelCase: useCamelCase,
         );
@@ -127,7 +131,7 @@ class JsonToDartGenerator {
     buffer.write('  const $className({');
     buffer.write(
       json.keys
-          .map((k) => 'required this.${useCamelCase ? _toCamelCase(k) : k}')
+          .map((k) => 'required this.${_fieldName(k, useCamelCase)}')
           .join(', '),
     );
     buffer.writeln('});');
@@ -149,15 +153,15 @@ class JsonToDartGenerator {
 
       buffer.writeln('  $className copyWith({');
       json.forEach((key, value) {
-        final dartName = useCamelCase ? _toCamelCase(key) : key;
+        final dartName = _fieldName(key, useCamelCase);
         buffer.writeln('    Object? $dartName = _sentinel,');
       });
       buffer.writeln('  }) {');
       buffer.writeln('    return $className(');
 
       json.forEach((key, value) {
-        final dartName = useCamelCase ? _toCamelCase(key) : key;
-        final type = _inferType(dartName, value);
+        final dartName = _fieldName(key, useCamelCase);
+        final type = _inferType(_baseName(key, useCamelCase), value);
         buffer.writeln(
           '      $dartName: identical($dartName, _sentinel) ? this.$dartName : $dartName as $type,',
         );
@@ -169,14 +173,14 @@ class JsonToDartGenerator {
       // Default style
       buffer.writeln('  $className copyWith({');
       json.forEach((key, value) {
-        final dartName = useCamelCase ? _toCamelCase(key) : key;
-        final type = _inferType(dartName, value);
+        final dartName = _fieldName(key, useCamelCase);
+        final type = _inferType(_baseName(key, useCamelCase), value);
         buffer.writeln('    $type? $dartName,');
       });
       buffer.writeln('  }) {');
       buffer.writeln('    return $className(');
       json.forEach((key, value) {
-        final dartName = useCamelCase ? _toCamelCase(key) : key;
+        final dartName = _fieldName(key, useCamelCase);
         buffer.writeln('      $dartName: $dartName ?? this.$dartName,');
       });
       buffer.writeln('    );');
@@ -196,7 +200,36 @@ class JsonToDartGenerator {
     );
   }
 
-  /// Converts snake_case to camelCase
+  /// Whether [name] starts with an ASCII digit (`0`-`9`), which would make
+/// it an invalid Dart identifier.
+bool _startsWithDigit(String name) =>
+    name.isNotEmpty &&
+    name.codeUnitAt(0) >= 0x30 &&
+    name.codeUnitAt(0) <= 0x39;
+
+/// The base name for a JSON [key] before any digit prefixing: the key
+/// converted to camelCase when [useCamelCase] is true, otherwise the key
+/// itself.
+String _baseName(String key, bool useCamelCase) =>
+    useCamelCase ? _toCamelCase(key) : key;
+
+/// A valid Dart field name for a JSON [key]. Digit-leading names get a
+/// `field` prefix (e.g. `123abc` becomes `field123abc`); the original key
+/// is preserved via `@JsonKey`.
+String _fieldName(String key, bool useCamelCase) {
+  final base = _baseName(key, useCamelCase);
+  return _startsWithDigit(base) ? 'field$base' : base;
+}
+
+/// A valid Dart class name derived from [base]: capitalized, with a
+/// `Class` prefix when it would otherwise start with a digit (e.g.
+/// `123abc` becomes `Class123abc`).
+String _className(String base) {
+  final capitalized = _capitalize(base);
+  return _startsWithDigit(capitalized) ? 'Class$capitalized' : capitalized;
+}
+
+/// Converts snake_case to camelCase
   ///
   /// Example: 'user_name' → 'userName'
   String _toCamelCase(String s) {
@@ -219,7 +252,7 @@ class JsonToDartGenerator {
     if (value is double) return 'double';
     if (value is bool) return 'bool';
     if (value is String) return 'String';
-    if (value is Map<String, dynamic>) return _capitalize(key);
+    if (value is Map<String, dynamic>) return _className(key);
     if (value is List && value.isNotEmpty) {
       final innerType = _inferType(key, value.first);
       return 'List<$innerType>';

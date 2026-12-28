@@ -134,6 +134,8 @@ class Root {
 dart run build_runner build --delete-conflicting-outputs
 ```
 
+* JSON keys that start with a digit (e.g. `123abc`) are prefixed so the generated names are valid Dart identifiers: class names get a `Class` prefix (`Class123abc`) and field names get a `field` prefix (`field123abc`), with `@JsonKey` preserving the original key.
+
 ---
 
 ### License
